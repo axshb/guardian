@@ -28,7 +28,6 @@ func (s *Store) RecordView(assetID, domain string) {
 	s.viewMu.Unlock()
 }
 
-// viewFlusher periodically writes pending view counts to the database until Close.
 func (s *Store) viewFlusher() {
 	defer close(s.flusherDone)
 	ticker := time.NewTicker(3 * time.Second)
@@ -66,28 +65,24 @@ func (s *Store) flushViews(batch map[viewKey]int) {
 
 	now := time.Now().Unix()
 
-	stmtUpdate, err := tx.Prepare(`UPDATE asset_views SET count = count + ?, last_seen = ? WHERE asset_id = ? AND domain = ?`)
+	stmt, err := tx.Prepare(
+		`INSERT INTO asset_views (asset_id, domain, count, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT(asset_id, domain) DO UPDATE SET count = count + excluded.count, last_seen = excluded.last_seen`)
 	if err != nil {
+		log.Printf("flush views: %v", err)
 		return
 	}
-	defer stmtUpdate.Close()
-
-	stmtInsert, err := tx.Prepare(`INSERT INTO asset_views (asset_id, domain, count, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)`)
-	if err != nil {
-		return
-	}
-	defer stmtInsert.Close()
+	defer stmt.Close()
 
 	for k, count := range batch {
-		res, err := stmtUpdate.Exec(count, now, k.assetID, k.domain)
-		if err == nil {
-			affected, _ := res.RowsAffected()
-			if affected == 0 {
-				_, _ = stmtInsert.Exec(k.assetID, k.domain, count, now, now)
-			}
+		if _, err := stmt.Exec(k.assetID, k.domain, count, now, now); err != nil {
+			log.Printf("flush views: %v", err)
+			return
 		}
 	}
-	_ = tx.Commit()
+	if err := tx.Commit(); err != nil {
+		log.Printf("flush views: %v", err)
+	}
 }
 
 func (s *Store) GetAssetStats(assetID string) (*AssetStats, error) {

@@ -13,7 +13,8 @@ const extensions: Record<string, string> = {
 export function publicLink(publicUrl: string, id: string, contentType?: string): string {
 	const ext = extensions[contentType?.split(';')[0] ?? ''];
 	const base = publicUrl.replace(/\/$/, '');
-	return ext ? `${base}/assets/${id}.${ext}` : `${base}/assets/${id}`;
+	const path = `${base}/assets/${encodeURIComponent(id)}`;
+	return ext ? `${path}.${ext}` : path;
 }
 
 // timestamps from the API are unix seconds; 0 means never

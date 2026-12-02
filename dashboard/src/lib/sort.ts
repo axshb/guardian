@@ -10,7 +10,6 @@ function compare(a: unknown, b: unknown): number {
 	return Number(a) - Number(b);
 }
 
-// ties fall back to tieKey ascending
 export function sortRows<T>(rows: T[], s: SortState<keyof T>, tieKey: keyof T): T[] {
 	return [...rows].sort((a, b) => {
 		const diff = compare(a[s.key], b[s.key]);

@@ -94,7 +94,7 @@
 		try {
 			await deleteImage(album, image.id);
 			toast.success('image deleted');
-			// the list shrinks after onchange; stay on the same slot, or close if it was the last one
+			// stay at the same position, or close if that was the last image
 			if (images.length <= 1) index = null;
 			else if (index === images.length - 1) index = index - 1;
 			onchange();

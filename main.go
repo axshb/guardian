@@ -24,7 +24,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-//go:embed dashboard/dist/*
+//go:embed all:dashboard/dist
 var spaFiles embed.FS
 
 var spaFS fs.FS
@@ -67,7 +67,7 @@ func main() {
 	h.RegisterAdmin(admin)
 	admin.Get("/*", spaHandler)
 
-	publicSrv := &http.Server{Addr: ":" + cfg.Port, Handler: public, ReadHeaderTimeout: 10 * time.Second}
+	publicSrv := &http.Server{Addr: ":" + cfg.Port, Handler: public, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: time.Minute}
 	adminSrv := &http.Server{Addr: ":" + cfg.AdminPort, Handler: http.NewCrossOriginProtection().Handler(admin)}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -100,7 +100,6 @@ func listen(srv *http.Server, name string) {
 	}
 }
 
-// snapshotLoop keeps a consistent copy of the database at path for file-level backups.
 func snapshotLoop(ctx context.Context, s *store.Store, path string) {
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
@@ -117,21 +116,19 @@ func snapshotLoop(ctx context.Context, s *store.Store, path string) {
 	}
 }
 
-// spaHandler serves the dashboard SPA for any non-API route.
 func spaHandler(w http.ResponseWriter, r *http.Request) {
 	filePath := strings.TrimPrefix(r.URL.Path, "/")
 	if filePath == "" {
 		filePath = "index.html"
 	}
 
-	// Try to serve the exact file; http.ServeContent detects Content-Type from filename.
 	data, err := fs.ReadFile(spaFS, filePath)
 	if err == nil {
 		http.ServeContent(w, r, path.Base(filePath), time.Time{}, bytes.NewReader(data))
 		return
 	}
 
-	// Fallback to index.html for SPA client-side routing
+	// unknown paths are dashboard pages, handled by its router
 	index, err := spaFS.Open("index.html")
 	if err != nil {
 		http.Error(w, "SPA not found", http.StatusInternalServerError)

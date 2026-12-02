@@ -19,7 +19,7 @@ type Store struct {
 }
 
 func New(dbPath, imagesDir string) (*Store, error) {
-	dsn := fmt.Sprintf("file:%s?_journal_mode=WAL&_busy_timeout=5000&_txlock=immediate", dbPath)
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_txlock=immediate", dbPath)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open db: %w", err)
@@ -46,7 +46,6 @@ func New(dbPath, imagesDir string) (*Store, error) {
 	return s, nil
 }
 
-// Close stops the view flusher, writes any pending views and closes the database.
 func (s *Store) Close() error {
 	close(s.stopFlusher)
 	<-s.flusherDone
@@ -58,7 +57,6 @@ func (s *Store) DB() *sql.DB {
 	return s.db
 }
 
-// Snapshot writes a consistent copy of the database to path, replacing any previous one.
 func (s *Store) Snapshot(path string) error {
 	tmp := path + ".tmp"
 	if err := os.Remove(tmp); err != nil && !os.IsNotExist(err) {
@@ -106,13 +104,11 @@ CREATE TABLE IF NOT EXISTS settings (
 		return err
 	}
 
-	// Add position column to art_pieces if missing
+	// these fail once the column exists, which is fine
 	_, _ = db.Exec(`ALTER TABLE art_pieces ADD COLUMN position INTEGER DEFAULT 0`)
 
-	// Add content_type column to art_pieces if missing
 	_, _ = db.Exec(`ALTER TABLE art_pieces ADD COLUMN content_type TEXT`)
 
-	// Album ordering table
 	_, _ = db.Exec(`CREATE TABLE IF NOT EXISTS albums_meta (
 		album TEXT PRIMARY KEY,
 		position INTEGER NOT NULL DEFAULT 0

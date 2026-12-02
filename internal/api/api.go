@@ -19,13 +19,12 @@ type Handler struct {
 }
 
 func NewHandler(s *store.Store, r *store.ReferrerManager, publicURL string) *Handler {
-	// limit the wait for upstream headers only; slow viewers can take as long as they need
+	// only the wait for headers is limited; slow viewers can take as long as they need
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.ResponseHeaderTimeout = 30 * time.Second
 	return &Handler{store: s, referrers: r, client: &http.Client{Transport: transport}, publicURL: publicURL}
 }
 
-// RegisterPublic mounts what the internet may reach: images, health and robots.txt.
 func (h *Handler) RegisterPublic(r chi.Router) {
 	r.Get("/health", health)
 	r.Get("/robots.txt", robots)
@@ -34,7 +33,7 @@ func (h *Handler) RegisterPublic(r chi.Router) {
 	r.Get("/assets/{id}", h.resolve)
 }
 
-// RegisterAdmin mounts the dashboard API. It has no auth of its own.
+// no auth here: the admin port must sit behind an authenticating proxy
 func (h *Handler) RegisterAdmin(r chi.Router) {
 	r.Get("/api/info", h.info)
 	r.Get("/api/assets/{id}/stats", h.assetStats)
@@ -69,8 +68,7 @@ func (h *Handler) info(w http.ResponseWriter, r *http.Request) {
 	replyJSON(w, r, http.StatusOK, map[string]string{"publicUrl": h.publicURL}, nil)
 }
 
-// urlParam returns a decoded route param. chi matches against RawPath when the
-// request escapes characters Go would leave alone (e.g. %26), leaving params escaped.
+// chi leaves params percent-encoded when the path has escapes like %26
 func urlParam(r *http.Request, key string) string {
 	v := chi.URLParam(r, key)
 	if r.URL.RawPath == "" {
@@ -91,7 +89,6 @@ func serverError(w http.ResponseWriter, r *http.Request, err error) {
 	http.Error(w, "internal error", http.StatusInternalServerError)
 }
 
-// reply answers 204, or 500 if err is set.
 func reply(w http.ResponseWriter, r *http.Request, err error) {
 	if err != nil {
 		serverError(w, r, err)
@@ -100,7 +97,6 @@ func reply(w http.ResponseWriter, r *http.Request, err error) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// replyJSON answers v with status, or 500 if err is set.
 func replyJSON(w http.ResponseWriter, r *http.Request, status int, v any, err error) {
 	if err != nil {
 		serverError(w, r, err)

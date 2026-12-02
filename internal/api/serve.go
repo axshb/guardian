@@ -11,12 +11,10 @@ import (
 	"time"
 
 	"github.com/axshb/guardian/internal/store"
-	"github.com/go-chi/chi/v5"
 )
 
-// resolve is the public image route: it enforces bans and counts the view.
 func (h *Handler) resolve(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
+	id := urlParam(r, "id")
 	id = strings.TrimSuffix(id, path.Ext(id))
 	img := h.findImage(w, r, id)
 	if img == nil {
@@ -39,7 +37,7 @@ func (h *Handler) resolve(w http.ResponseWriter, r *http.Request) {
 	h.store.RecordView(id, domain)
 }
 
-// rawImage serves an image to the dashboard without ban checks or view counting.
+// for the dashboard: no ban check, no view count
 func (h *Handler) rawImage(w http.ResponseWriter, r *http.Request) {
 	img := h.findImage(w, r, urlParam(r, "id"))
 	if img == nil {
@@ -50,7 +48,7 @@ func (h *Handler) rawImage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// findImage returns nil after answering 404 or 500 when there is no image to serve.
+// replies 404/500 itself and returns nil when there is nothing to serve
 func (h *Handler) findImage(w http.ResponseWriter, r *http.Request, id string) *store.Image {
 	img, err := h.store.FindImage(id)
 	if err != nil {
@@ -63,14 +61,13 @@ func (h *Handler) findImage(w http.ResponseWriter, r *http.Request, id string) *
 	return img
 }
 
-// serveImage writes the local copy of img, or proxies it from imgchest if there is none.
-// On failure it has already answered; the returned error is for logging.
+// replies itself on failure; the error is only for logging
 func (h *Handler) serveImage(w http.ResponseWriter, r *http.Request, img *store.Image) error {
 	f, err := os.Open(h.store.ImagePath(img.ID))
 	if err == nil {
 		defer f.Close()
 		setNoCacheHeaders(w)
-		// ServeContent sniffs the type when none is set
+		// with no stored type, ServeContent guesses it from the file
 		if img.ContentType != "" {
 			w.Header().Set("Content-Type", img.ContentType)
 		}
@@ -114,7 +111,6 @@ func (h *Handler) serveImage(w http.ResponseWriter, r *http.Request, img *store.
 	return nil
 }
 
-// serveRedirectImage answers a banned referrer with the redirect image, or 403 if there is none.
 func (h *Handler) serveRedirectImage(w http.ResponseWriter, r *http.Request) {
 	redirectURL := h.referrers.GetRedirectImageUrl()
 	if redirectURL == "" {
@@ -142,7 +138,7 @@ func (h *Handler) serveRedirectImage(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, resp.Body)
 }
 
-// fetchFor GETs src for the lifetime of r, so the upstream request stops when the viewer leaves.
+// the download stops when the viewer disconnects
 func (h *Handler) fetchFor(r *http.Request, src string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, src, nil)
 	if err != nil {

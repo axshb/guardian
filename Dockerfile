@@ -12,9 +12,7 @@ WORKDIR /build
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN rm -rf dashboard/node_modules dashboard/public
 COPY --from=node /app/dist ./dashboard/dist
-RUN find dashboard/dist -type d -empty -delete
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o guardian .
 
 # ---- Stage 3: Runtime ----

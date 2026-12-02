@@ -2,7 +2,6 @@ package config
 
 import "os"
 
-// Config holds runtime configuration loaded from environment variables.
 type Config struct {
 	Port      string
 	AdminPort string
@@ -11,7 +10,6 @@ type Config struct {
 	DataPath  string
 }
 
-// Load reads configuration from the environment with sensible defaults.
 func Load() *Config {
 	return &Config{
 		Port:      getenv("PORT", "8082"),

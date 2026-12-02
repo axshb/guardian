@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/axshb/guardian/internal/store"
@@ -30,7 +31,6 @@ func (h *Handler) assetStats(w http.ResponseWriter, r *http.Request) {
 	replyJSON(w, r, http.StatusOK, stats, err)
 }
 
-// importImages adds images by source URL, creating the album if it's new.
 func (h *Handler) importImages(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Album string   `json:"album"`
@@ -77,7 +77,6 @@ func (h *Handler) reorderImages(w http.ResponseWriter, r *http.Request) {
 	reply(w, r, h.store.ReorderImages(urlParam(r, "album"), body.IDs))
 }
 
-// pullAlbum downloads every image in an album that has no local copy yet.
 func (h *Handler) pullAlbum(w http.ResponseWriter, r *http.Request) {
 	images, err := h.store.AlbumImages(urlParam(r, "album"))
 	if err != nil {
@@ -121,7 +120,6 @@ func (h *Handler) pullImage(img store.Image) error {
 	return h.store.SetImageContentType(img.ID, ct)
 }
 
-// uploadImages stores uploaded files locally and appends them to an album.
 func (h *Handler) uploadImages(w http.ResponseWriter, r *http.Request) {
 	album := urlParam(r, "album")
 	files := readFiles(w, r, "files")
@@ -145,7 +143,6 @@ func (h *Handler) uploadImages(w http.ResponseWriter, r *http.Request) {
 	replyJSON(w, r, http.StatusCreated, map[string]any{"ids": ids}, nil)
 }
 
-// replaceImage swaps the local file behind an image, keeping its id, link and views.
 func (h *Handler) replaceImage(w http.ResponseWriter, r *http.Request) {
 	img := h.findImage(w, r, urlParam(r, "id"))
 	if img == nil {
@@ -166,7 +163,7 @@ func (h *Handler) replaceImage(w http.ResponseWriter, r *http.Request) {
 	reply(w, r, err)
 }
 
-// readFiles returns the uploaded files in field, or nil after answering 400.
+// replies 400 itself and returns nil when there are no files
 func readFiles(w http.ResponseWriter, r *http.Request, field string) []*multipart.FileHeader {
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	if err := r.ParseMultipartForm(32 << 20); err != nil || len(r.MultipartForm.File[field]) == 0 {
@@ -176,7 +173,6 @@ func readFiles(w http.ResponseWriter, r *http.Request, field string) []*multipar
 	return r.MultipartForm.File[field]
 }
 
-// writeUpload stores an uploaded file as the local copy of id and returns its sniffed content type.
 func (h *Handler) writeUpload(id string, fh *multipart.FileHeader) (string, error) {
 	f, err := fh.Open()
 	if err != nil {
@@ -195,20 +191,21 @@ func (h *Handler) writeUpload(id string, fh *multipart.FileHeader) (string, erro
 	return http.DetectContentType(head[:n]), writeImageFile(h.store.ImagePath(id), f)
 }
 
-// writeImageFile writes src to path via a temp file so readers never see a partial image.
+// writes to a temp file first so viewers never get a half-saved image
 func writeImageFile(path string, src io.Reader) error {
-	tmp := path + ".tmp"
-	f, err := os.Create(tmp)
+	f, err := os.CreateTemp(filepath.Dir(path), "upload-*.tmp")
 	if err != nil {
 		return err
 	}
+	// CreateTemp makes the file owner-only; backups may read it as another user
+	_ = f.Chmod(0o644)
 	_, err = io.Copy(f, src)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		_ = os.Remove(tmp)
+		_ = os.Remove(f.Name())
 		return err
 	}
-	return os.Rename(tmp, path)
+	return os.Rename(f.Name(), path)
 }

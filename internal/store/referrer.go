@@ -2,12 +2,11 @@ package store
 
 import (
 	"database/sql"
+	"net/url"
 	"strings"
 	"sync"
 )
 
-// ReferrerManager handles domain banning, unbanning, and redirect images.
-// It caches domain statuses and settings to eliminate database queries on the hot path.
 type ReferrerManager struct {
 	db *sql.DB
 
@@ -16,7 +15,6 @@ type ReferrerManager struct {
 	redirectUrl string
 }
 
-// NewReferrerManager creates a manager backed by the same SQLite database.
 func NewReferrerManager(db *sql.DB) *ReferrerManager {
 	rm := &ReferrerManager{
 		db:          db,
@@ -30,7 +28,6 @@ func (r *ReferrerManager) loadCache() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	// Load bans
 	rows, err := r.db.Query(`SELECT domain, banned FROM domains`)
 	if err == nil {
 		defer rows.Close()
@@ -45,7 +42,6 @@ func (r *ReferrerManager) loadCache() {
 		}
 	}
 
-	// Load redirect image
 	var url string
 	err = r.db.QueryRow(`SELECT value FROM settings WHERE key = 'redirect_image'`).Scan(&url)
 	if err == nil {
@@ -53,8 +49,6 @@ func (r *ReferrerManager) loadCache() {
 	}
 }
 
-// IsBanned checks whether a domain (or its www-prefixed variant) is banned.
-// This uses an in-memory cache and is safe for high-concurrency access.
 func (r *ReferrerManager) IsBanned(domain string) bool {
 	norm := normalizeDomain(domain)
 	r.mu.RLock()
@@ -62,7 +56,6 @@ func (r *ReferrerManager) IsBanned(domain string) bool {
 	return r.bannedCache[norm]
 }
 
-// ListReferrers returns every known domain and its ban status.
 func (r *ReferrerManager) ListReferrers() ([]ReferrerInfo, error) {
 	rows, err := r.db.Query(`SELECT domain, banned FROM domains ORDER BY domain ASC`)
 	if err != nil {
@@ -81,9 +74,7 @@ func (r *ReferrerManager) ListReferrers() ([]ReferrerInfo, error) {
 	return out, rows.Err()
 }
 
-// ListReferrersDetailed returns domains enriched with view stats and album access.
 func (r *ReferrerManager) ListReferrersDetailed() ([]ReferrerDetail, error) {
-	// 1. Load all domains
 	rows, err := r.db.Query(`SELECT domain, banned FROM domains`)
 	if err != nil {
 		return nil, err
@@ -106,7 +97,6 @@ func (r *ReferrerManager) ListReferrersDetailed() ([]ReferrerDetail, error) {
 		ref.banned = ref.banned || banned == 1
 	}
 
-	// 2. Load all asset views and merge by normalized domain
 	viewRows, err := r.db.Query(`SELECT domain, asset_id, count, last_seen FROM asset_views`)
 	if err != nil {
 		return nil, err
@@ -144,7 +134,6 @@ func (r *ReferrerManager) ListReferrersDetailed() ([]ReferrerDetail, error) {
 		return nil, err
 	}
 
-	// 3. Resolve asset -> album mapping
 	assetRows, err := r.db.Query(`SELECT id, album FROM art_pieces`)
 	if err != nil {
 		return nil, err
@@ -163,7 +152,6 @@ func (r *ReferrerManager) ListReferrersDetailed() ([]ReferrerDetail, error) {
 		return nil, err
 	}
 
-	// 4. Build response sorted by lastSeen desc
 	result := []ReferrerDetail{}
 	for _, ref := range m {
 		albumMap := make(map[string][]ImageAccess)
@@ -198,11 +186,10 @@ func (r *ReferrerManager) ListReferrersDetailed() ([]ReferrerDetail, error) {
 	return result, nil
 }
 
-// SetBanned inserts or updates a domain's ban status.
 func (r *ReferrerManager) SetBanned(domain string, banned bool) error {
 	norm := normalizeDomain(domain)
 
-	// Check if legacy www-prefixed entry exists
+	// older rows may be stored with "www."
 	var legacyDomain string
 	_ = r.db.QueryRow(`SELECT domain FROM domains WHERE domain = ?`, "www."+norm).Scan(&legacyDomain)
 
@@ -232,7 +219,8 @@ func (r *ReferrerManager) SetBanned(domain string, banned bool) error {
 		return err
 	}
 
-	if err := tx.Commit(); err == nil {
+	err = tx.Commit()
+	if err == nil {
 		r.mu.Lock()
 		if banned {
 			r.bannedCache[norm] = true
@@ -244,7 +232,6 @@ func (r *ReferrerManager) SetBanned(domain string, banned bool) error {
 	return err
 }
 
-// ForgetDomain removes a domain and its legacy www variant.
 func (r *ReferrerManager) ForgetDomain(domain string) error {
 	norm := normalizeDomain(domain)
 	_, err := r.db.Exec(`DELETE FROM domains WHERE domain = ? OR domain = ?`, norm, "www."+norm)
@@ -256,14 +243,12 @@ func (r *ReferrerManager) ForgetDomain(domain string) error {
 	return err
 }
 
-// GetRedirectImageUrl returns the configured redirect image URL for banned domains.
 func (r *ReferrerManager) GetRedirectImageUrl() string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.redirectUrl
 }
 
-// SetRedirectImage stores the redirect image URL.
 func (r *ReferrerManager) SetRedirectImage(url string) error {
 	_, err := r.db.Exec(
 		`INSERT INTO settings (key, value) VALUES ('redirect_image', ?)
@@ -283,15 +268,11 @@ func normalizeDomain(domain string) string {
 	return strings.TrimPrefix(domain, "www.")
 }
 
-// ---- Response types ----
-
-// ReferrerInfo is a lightweight domain listing.
 type ReferrerInfo struct {
 	Domain string `json:"domain"`
 	Banned bool   `json:"banned"`
 }
 
-// ReferrerDetail is an enriched domain view with stats.
 type ReferrerDetail struct {
 	Domain     string        `json:"domain"`
 	Banned     bool          `json:"banned"`
@@ -300,13 +281,11 @@ type ReferrerDetail struct {
 	Albums     []AlbumAccess `json:"albums"`
 }
 
-// AlbumAccess groups image accesses by album.
 type AlbumAccess struct {
 	Album  string        `json:"album"`
 	Images []ImageAccess `json:"images"`
 }
 
-// ImageAccess tracks views per image.
 type ImageAccess struct {
 	ID       string `json:"id"`
 	Views    int    `json:"views"`
@@ -326,20 +305,15 @@ type mutableView struct {
 	lastSeen int64
 }
 
-// extractHost pulls the hostname from a URL string.
-func ExtractHost(url string) string {
-	if url == "" {
+func ExtractHost(ref string) string {
+	u, err := url.Parse(strings.TrimSpace(ref))
+	if err != nil {
 		return ""
 	}
-	url = strings.TrimSpace(url)
-	// Simple extraction; chi's URL parsing or net/url could also be used
-	url = strings.TrimPrefix(url, "http://")
-	url = strings.TrimPrefix(url, "https://")
-	url = strings.TrimPrefix(url, "//")
-	url = strings.TrimPrefix(url, "www.")
-	idx := strings.IndexAny(url, "/:?#")
-	if idx >= 0 {
-		url = url[:idx]
+	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+	// the header is attacker-controlled; real hostnames are at most 253 bytes
+	if len(host) > 253 {
+		return ""
 	}
-	return url
+	return host
 }

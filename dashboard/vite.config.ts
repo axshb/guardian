@@ -11,13 +11,11 @@ export default defineConfig({
 				runes: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
-			adapter: adapter({ pages: 'dist', fallback: 'index.html' }),
-			// go:embed skips '_'-prefixed paths, which the default '_app' would be
-			appDir: 'app'
+			adapter: adapter({ pages: 'dist', fallback: 'index.html' })
 		})
 	],
 	server: {
-		// no changeOrigin: the Go admin server rejects cross-origin writes
+		// leave the Origin header alone, or the Go server rejects writes
 		proxy: { '/api': 'http://127.0.0.1:8083' }
 	}
 });

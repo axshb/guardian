@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type Image struct {
@@ -45,10 +46,18 @@ func (s *Store) HasLocal(id string) bool {
 	return err == nil
 }
 
-// NewImageID builds the id for the i-th image added to an album in one batch.
 func NewImageID(album string, i int) string {
-	prefix := strings.ToLower(strings.ReplaceAll(album, " ", "-"))
-	return fmt.Sprintf("%s-%d-%d", prefix, time.Now().UnixMilli(), i)
+	// ids end up in public URLs and file names
+	prefix := []rune(strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return '-'
+	}, album))
+	if len(prefix) > 40 {
+		prefix = prefix[:40]
+	}
+	return fmt.Sprintf("%s-%d-%d", string(prefix), time.Now().UnixMilli(), i)
 }
 
 func (s *Store) FindImage(id string) (*Image, error) {
@@ -102,7 +111,6 @@ func (s *Store) ImportImages(album string, urls []string) error {
 	return tx.Commit()
 }
 
-// AddLocalImage inserts an image that only exists as a local file, at the end of the album.
 func (s *Store) AddLocalImage(id, album, contentType string) error {
 	_, err := s.db.Exec(
 		`INSERT INTO art_pieces (id, imgchest_url, album, created_at, position, content_type)
@@ -220,7 +228,6 @@ func (s *Store) ListImages(album string) ([]ImageInfo, error) {
 	return images, rows.Err()
 }
 
-// DeleteAlbum removes every asset in an album along with its views, ordering and local files.
 func (s *Store) DeleteAlbum(album string) error {
 	images, err := s.AlbumImages(album)
 	if err != nil {
@@ -254,7 +261,6 @@ func (s *Store) DeleteAlbum(album string) error {
 	return nil
 }
 
-// DeleteImage removes a single asset along with its views and local file.
 func (s *Store) DeleteImage(id string) error {
 	tx, err := s.db.Begin()
 	if err != nil {

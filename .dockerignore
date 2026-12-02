@@ -1,14 +1,8 @@
-**/target/
-**/*.iml
-**/.idea/
 **/.git/
 **/.gitignore
 **/node_modules/
 **/dist/
-.creations/
-.github/
-agent/
-storage/
+**/.svelte-kit/
 *.md
 data/
 .env

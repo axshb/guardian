@@ -47,7 +47,7 @@ func (h *Handler) forgetDomain(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// readDomain returns the body's domain, or "" after answering 400.
+// replies 400 itself and returns "" when the domain is missing
 func readDomain(w http.ResponseWriter, r *http.Request) string {
 	var body struct {
 		Domain string `json:"domain"`
