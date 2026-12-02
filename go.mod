@@ -4,7 +4,6 @@ go 1.26
 
 require (
 	github.com/go-chi/chi/v5 v5.2.1
-	golang.org/x/crypto v0.52.0
 	modernc.org/sqlite v1.51.0
 )
 

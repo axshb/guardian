@@ -6,10 +6,13 @@ services:
     container_name: guardian
     ports:
       - "8082:8082"
+      - "127.0.0.1:8083:8083"
     volumes:
       - ./data:/app/data
     environment:
       PORT: "8082"
+      ADMIN_PORT: "8083"
+      PUBLIC_URL: ${PUBLIC_URL:-}
       DB_PATH: /app/data/assets.db
       DATA_PATH: /app/data
     restart: unless-stopped

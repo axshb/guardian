@@ -1,20 +1,23 @@
-import { defineConfig } from 'vite';
-import vue from '@vitejs/plugin-vue';
+import adapter from '@sveltejs/adapter-static';
+import { sveltekit } from '@sveltejs/kit/vite';
 import tailwindcss from '@tailwindcss/vite';
-import { resolve } from 'path';
+import { defineConfig } from 'vite';
 
 export default defineConfig({
-  plugins: [vue(), tailwindcss()],
-  resolve: {
-    alias: {
-      '@': resolve(__dirname, 'src'),
-    },
-  },
-  server: {
-    port: 3000,
-  },
-  build: {
-    outDir: 'dist',
-    assetsDir: '_app',
-  },
+	plugins: [
+		tailwindcss(),
+		sveltekit({
+			compilerOptions: {
+				runes: ({ filename }) =>
+					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
+			},
+			adapter: adapter({ pages: 'dist', fallback: 'index.html' }),
+			// go:embed skips '_'-prefixed paths, which the default '_app' would be
+			appDir: 'app'
+		})
+	],
+	server: {
+		// no changeOrigin: the Go admin server rejects cross-origin writes
+		proxy: { '/api': 'http://127.0.0.1:8083' }
+	}
 });

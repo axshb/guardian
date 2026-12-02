@@ -14,3 +14,5 @@ __pycache__/
 # frontend build artifacts
 dashboard/dist/
 **/node_modules/
+# claude code worktrees
+.claude/

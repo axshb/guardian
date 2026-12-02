@@ -1,10 +1,10 @@
-# ---- Stage 1: Build Vue SPA ----
+# ---- Stage 1: Build SPA ----
 FROM oven/bun:1-alpine AS node
 WORKDIR /app
 COPY dashboard/package.json dashboard/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY dashboard/ .
-RUN bun run vite build
+RUN bun run build
 
 # ---- Stage 2: Build Go binary ----
 FROM golang:1.26-alpine AS build
@@ -22,6 +22,6 @@ FROM alpine:latest
 WORKDIR /app
 RUN apk add --no-cache ca-certificates
 COPY --from=build /build/guardian /app/guardian
-EXPOSE 8082
+EXPOSE 8082 8083
 VOLUME ["/app/data"]
 CMD ["/app/guardian"]

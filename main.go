@@ -2,19 +2,21 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"io"
 	"io/fs"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/axshb/guardian/internal/api"
-	"github.com/axshb/guardian/internal/auth"
 	"github.com/axshb/guardian/internal/config"
 	"github.com/axshb/guardian/internal/store"
 	"github.com/go-chi/chi/v5"
@@ -36,57 +38,86 @@ func init() {
 }
 
 func main() {
-	cfg, err := config.Load()
-	if err != nil {
-		log.Fatalf("config: %v", err)
+	cfg := config.Load()
+
+	imagesDir := filepath.Join(cfg.DataPath, "images")
+	backupDir := filepath.Join(cfg.DataPath, "backup")
+	for _, dir := range []string{imagesDir, backupDir} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			log.Fatalf("mkdir %s: %v", dir, err)
+		}
 	}
 
-	// Ensure data directory exists
-	if err := os.MkdirAll(cfg.DataPath, 0755); err != nil {
-		log.Fatalf("mkdir data: %v", err)
-	}
-
-	auth.SetSecretPath(filepath.Join(cfg.DataPath, "session.secret"))
-
-	// Open SQLite store
-	s, err := store.New(cfg.DBPath)
+	s, err := store.New(cfg.DBPath, imagesDir)
 	if err != nil {
 		log.Fatalf("store: %v", err)
 	}
-	defer s.Close()
 
 	refs := store.NewReferrerManager(s.DB())
+	h := api.NewHandler(s, refs, cfg.PublicURL)
 
-	assetHandler := api.NewHandler(s, refs)
-	authHandler := auth.NewHandler(cfg.DataPath)
+	public := chi.NewRouter()
+	public.Use(chiMiddleware.Recoverer)
+	public.Use(chiMiddleware.StripSlashes)
+	h.RegisterPublic(public)
 
-	r := chi.NewRouter()
-	r.Use(chiMiddleware.Recoverer)
-	r.Use(chiMiddleware.StripSlashes)
+	admin := chi.NewRouter()
+	admin.Use(chiMiddleware.Recoverer)
+	admin.Use(chiMiddleware.StripSlashes)
+	h.RegisterAdmin(admin)
+	admin.Get("/*", spaHandler)
 
-	// Mount auth routes (no auth required for login/setup/config)
-	authHandler.RegisterRoutes(r)
+	publicSrv := &http.Server{Addr: ":" + cfg.Port, Handler: public, ReadHeaderTimeout: 10 * time.Second}
+	adminSrv := &http.Server{Addr: ":" + cfg.AdminPort, Handler: http.NewCrossOriginProtection().Handler(admin)}
 
-	// Mount asset routes with admin middleware
-	assetHandler.RegisterRoutes(r, auth.RequireAdmin)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
 
-	// Block all crawlers
-	r.Get("/robots.txt", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Write([]byte("User-agent: *\nDisallow: /\n"))
-	})
+	go listen(publicSrv, "public")
+	go listen(adminSrv, "admin")
+	go snapshotLoop(ctx, s, filepath.Join(backupDir, "assets.db"))
 
-	// Serve SPA for all other routes
-	r.Get("/*", spaHandler)
+	<-ctx.Done()
+	log.Println("shutting down")
 
-	addr := ":" + cfg.Port
-	log.Printf("guardian listening on %s", addr)
-	if err := http.ListenAndServe(addr, r); err != nil {
-		log.Fatalf("server: %v", err)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := publicSrv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("shutdown public: %v", err)
+	}
+	if err := adminSrv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("shutdown admin: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		log.Printf("close store: %v", err)
 	}
 }
 
-// spaHandler serves the Vue SPA for any non-API route.
+func listen(srv *http.Server, name string) {
+	log.Printf("guardian %s listening on %s", name, srv.Addr)
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Fatalf("%s server: %v", name, err)
+	}
+}
+
+// snapshotLoop keeps a consistent copy of the database at path for file-level backups.
+func snapshotLoop(ctx context.Context, s *store.Store, path string) {
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		if err := s.Snapshot(path); err != nil {
+			log.Printf("snapshot: %v", err)
+		}
+		timer.Reset(time.Hour)
+	}
+}
+
+// spaHandler serves the dashboard SPA for any non-API route.
 func spaHandler(w http.ResponseWriter, r *http.Request) {
 	filePath := strings.TrimPrefix(r.URL.Path, "/")
 	if filePath == "" {

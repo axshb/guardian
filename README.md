@@ -1,21 +1,22 @@
-<div><h1 align="center">guardian</h1><p align="center">A self-hosted image gallery with referrer analytics and access control. Built as a single Go binary with an embedded Vue 3 SPA. Deploy with one Docker container.</p></div>
+<div><h1 align="center">guardian</h1><p align="center">A self-hosted image proxy with referrer analytics and access control. One Go binary with an embedded dashboard, deployed as one Docker container.</p></div>
 
 ### Features
 
-- **Image Gallery:** Create albums, bulk import images from URLs, drag-and-drop reordering.
-- **Asset Proxy:** Images are proxied through the server with automatic view tracking.
-- **Referrer Analytics:** See which domains are viewing your images, with per-asset breakdowns.
-- **Domain Firewall:** Ban/unban/forget referrer domains; set a redirect image for banned domains.
-- **Secure Auth:** bcrypt-hashed passwords with signed HMAC session cookies (no server-side store).
-- **Theme Support:** 12 selectable color schemes (Gruvbox, Nord, Catppuccin, Tokyo Night, etc.).
-- **Setup Wizard:** First-boot guided setup: create admin password, pick theme (hot-swappable).
+- **Albums:** import images by URL, upload files, replace an image's file while keeping its link and stats, drag-and-drop reordering.
+- **Local-first serving:** images are served from local disk when a copy exists, otherwise proxied from their source URL. "Pull" downloads an album's images to disk.
+- **Referrer analytics:** views per image and per referring domain. Requests without a referrer are counted as `direct`.
+- **Domain firewall:** ban, unban or forget domains, with an optional redirect image for banned referrers.
 
-### Tech stack
+### Ports
 
-| Layer | Technology |
-|-------|-----------|
-| Backend | Go 1.26, chi, modernc SQLite |
-| Frontend | Vue 3, Vite, Tailwind v4, shadcn-vue (reka-ui) |
+| Port | Serves | Exposure |
+|------|--------|----------|
+| `8082` | `/assets/{id}.{ext}`, `/assets/{id}`, `/art/{id}`, `/health`, `/robots.txt` | public |
+| `8083` | dashboard and `/api/*` | private |
+
+The admin port has **no authentication**. Bind it to localhost (as `docker-compose.yml` does) and put it behind a reverse proxy that authenticates, e.g. Caddy with Authelia forward auth. Never expose it directly.
+
+Image responses are sent with `no-store` headers so that bans and view counts apply to every request; don't add caching in front of the public port.
 
 ### Quick start
 
@@ -23,61 +24,44 @@
 docker compose up --build -d
 ```
 
-Open `http://localhost:8082` and complete the setup wizard.
-
-### Development
-
-#### Frontend (Vite dev server)
-
-```bash
-cd dashboard
-bun install
-bun run dev
-```
-
-#### Backend (Go)
-
-```bash
-# Build the SPA first
-cd dashboard && bun run build && cd ..
-
-# Run the Go server (serves the built SPA)
-go run .
-```
+Public images on `http://localhost:8082`, dashboard on `http://127.0.0.1:8083`.
 
 ### Environment variables
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PORT` | `8082` | HTTP listen port |
+| `PORT` | `8082` | Public listen port |
+| `ADMIN_PORT` | `8083` | Admin listen port (dashboard + API) |
+| `PUBLIC_URL` | empty | Public base URL used by the dashboard to build image links, e.g. `https://img.example.com` |
 | `DB_PATH` | `/app/data/assets.db` | SQLite database path |
-| `DATA_PATH` | `/app/data` | Directory for `config.json` and other data |
+| `DATA_PATH` | `/app/data` | Data directory |
 
-### API endpoints
+`docker-compose.yml` reads `PUBLIC_URL` from a `.env` file next to it. Start from the example and edit it:
 
-| Method | Path | Description |
-|--------|------|-------------|
-| `GET` | `/api/config` | Get app config |
-| `PATCH` | `/api/config` | Update app config |
-| `POST` | `/api/setup` | First-time setup |
-| `POST` | `/api/auth/login` | Authenticate |
-| `POST` | `/api/auth/logout` | Clear session |
-| `GET` | `/api/auth/me` | Check admin status |
-| `GET` | `/assets/{id}.{ext}` | Proxy an image by ID (with extension) |
-| `GET` | `/assets/{id}` | Proxy an image by ID (legacy, no extension) |
-| `GET` | `/art/{id}` | Proxy an image by ID (legacy route) |
-| `GET` | `/api/assets/{id}/stats` | View stats for an asset |
-| `GET` | `/api/albums` | List all albums |
-| `POST` | `/api/albums` | Bulk import images |
-| `DELETE` | `/api/albums/{album}` | Delete an album |
-| `GET` | `/api/albums/{album}/images` | List images in an album |
-| `PUT` | `/api/albums/{album}/reorder` | Reorder images |
-| `PUT` | `/api/albums/reorder` | Reorder albums |
-| `DELETE` | `/api/albums/{album}/images/{id}` | Delete an image |
-| `PUT` | `/api/albums/{album}/images/{id}` | Update image source URL |
-| `GET` | `/api/referrers` | List referrer domains with stats |
-| `POST` | `/api/referrers/ban` | Ban a domain |
-| `POST` | `/api/referrers/unban` | Unban a domain |
-| `POST` | `/api/referrers/forget` | Forget a domain |
-| `POST` | `/api/referrers/set-redirect` | Set redirect image URL |
-| `GET` | `/api/tools` | Utility tools |
+```bash
+cp .example.env .env
+```
+
+### Storage layout
+
+```
+data/
+  assets.db*        live SQLite database (plus WAL files)
+  images/{id}       local image copies, no extension
+  backup/assets.db  database snapshot, refreshed hourly
+```
+
+### Backups (restic)
+
+Back up `data/images` and `data/backup`. Exclude the live `data/assets.db*` files; copying them while the server runs can produce a corrupt backup. The snapshot in `data/backup/assets.db` is written with `VACUUM INTO` and swapped in atomically, so it is always consistent.
+
+```bash
+restic backup data/images data/backup
+```
+
+### Development
+
+```bash
+cd dashboard && bun install && bun run build && cd ..
+DATA_PATH=./data DB_PATH=./data/assets.db go run .
+```
